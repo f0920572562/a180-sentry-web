@@ -298,8 +298,12 @@
       }
     }
     setTimeout(refreshStatus, 2500);
-    setTimeout(refreshStatus, 5500);
-    if (c === 'photo') setTimeout(refreshStatus, 9000);
+    setTimeout(refreshStatus, 6000);
+    if (c === 'photo') {
+      setTimeout(loadLatestPhoto, 6000);
+      setTimeout(loadLatestPhoto, 10000);
+      setTimeout(loadLatestPhoto, 15000);
+    }
   }
 </script>
 </body>
