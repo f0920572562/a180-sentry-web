@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>A180 哨兵控制台</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 20px 16px 32px;
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif;
+    background: radial-gradient(circle at top, #0f2547 0%, #060d1c 65%);
+    color: #fff; min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .card {
+    width: 100%; max-width: 420px;
+    background: rgba(12, 28, 56, 0.85);
+    border: 1px solid rgba(0, 229, 255, 0.35);
+    border-radius: 24px; padding: 20px 18px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  }
+  .badge {
+    display: inline-block; font-size: 12px; letter-spacing: 1px;
+    color: #00e5ff; border: 1px solid rgba(0,229,255,0.5);
+    background: rgba(0,229,255,0.12); border-radius: 99px;
+    padding: 4px 12px; margin-bottom: 10px;
+  }
+  h1 { margin: 0 0 10px; font-size: 24px; font-weight: 800; }
+  .logout-badge {
+    font-size: 12px; color: #ffd166; margin: 0 0 10px;
+    text-align: right; font-weight: 700;
+  }
+  .status-box {
+    border-radius: 16px; padding: 14px 16px; margin-bottom: 16px;
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(255,255,255,0.1);
+  }
+  .st-main { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
+  .st-on { color: #ff4d6d; text-shadow: 0 0 12px rgba(255,23,68,0.6); }
+  .st-off { color: #80ed99; }
+  .st-sub { font-size: 13px; color: #b6c9e6; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  button {
+    border: none; border-radius: 18px; padding: 18px 10px;
+    font-size: 17px; font-weight: 700; color: #fff; cursor: pointer;
+    transition: transform .08s ease;
+  }
+  button:active { transform: scale(0.96); }
+  .b-on {
+    background: linear-gradient(135deg, #be123c, #ff1744);
+    box-shadow: 0 6px 20px rgba(255, 23, 68, 0.35);
+    border: 1px solid #ff8fa3;
+  }
+  .b-off {
+    background: linear-gradient(135deg, #0284c7, #06b6d4);
+    box-shadow: 0 6px 20px rgba(6, 182, 212, 0.35);
+    border: 1px solid #7df9ff;
+  }
+  .b-lock {
+    background: linear-gradient(135deg, #b45309, #f59e0b);
+    box-shadow: 0 6px 18px rgba(245, 158, 11, 0.3);
+    border: 1px solid #fde68a;
+    font-size: 16px; padding: 16px 10px;
+  }
+  .b-unlock {
+    background: linear-gradient(135deg, #047857, #10b981);
+    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.3);
+    border: 1px solid #6ee7b7;
+    font-size: 16px; padding: 16px 10px;
+  }
+  .b-sub {
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.2);
+    font-size: 15px; padding: 14px 10px;
+  }
+  .toast {
+    margin-top: 12px; text-align: center; font-size: 14px;
+    color: #ffd166; min-height: 20px;
+  }
+  .photo-box {
+    margin-top: 14px; border-radius: 16px; overflow: hidden;
+    background: rgba(0,0,0,0.4); border: 1px solid rgba(0,229,255,0.25);
+    display: none;
+  }
+  .photo-box img { width: 100%; display: block; }
+  .photo-cap {
+    padding: 8px 12px; font-size: 12px; color: #b6c9e6;
+    display: flex; justify-content: space-between;
+  }
+  .lock-overlay {
+    position: fixed; inset: 0; z-index: 9999;
+    background: radial-gradient(circle at top, #0a1f3d 0%, #030712 70%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .lock-card {
+    width: 100%; max-width: 360px; text-align: center;
+    background: rgba(8, 22, 46, 0.92);
+    border: 1.5px solid rgba(0, 229, 255, 0.65);
+    border-radius: 26px; padding: 30px 22px;
+    box-shadow: 0 0 36px rgba(0, 229, 255, 0.22), 0 16px 40px rgba(0, 0, 0, 0.6);
+  }
+  .lock-icon { font-size: 42px; margin-bottom: 10px; filter: drop-shadow(0 0 12px #00e5ff); }
+  .lock-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; color: #e0f7ff; margin: 0 0 6px; }
+  .lock-sub { font-size: 12px; color: #7dd3fc; letter-spacing: 1.5px; margin-bottom: 20px; }
+  .lock-input {
+    width: 100%; padding: 14px 16px; border-radius: 14px;
+    border: 1.5px solid rgba(0, 229, 255, 0.45);
+    background: rgba(0, 10, 26, 0.75); color: #00e5ff;
+    font-size: 20px; font-weight: 700; text-align: center; letter-spacing: 6px;
+    outline: none; margin-bottom: 14px;
+  }
+  .lock-input:focus { border-color: #00e5ff; box-shadow: 0 0 16px rgba(0, 229, 255, 0.4); }
+  .lock-btn {
+    width: 100%; padding: 15px; border-radius: 14px; border: 1px solid #7df9ff;
+    background: linear-gradient(135deg, #0284c7, #06b6d4);
+    color: #fff; font-size: 17px; font-weight: 800; letter-spacing: 1px;
+    box-shadow: 0 6px 22px rgba(6, 182, 212, 0.4);
+  }
+  .lock-err { color: #ff5c7a; font-size: 13px; margin-top: 12px; min-height: 18px; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div id="lockOverlay" class="lock-overlay">
+    <div class="lock-card">
+      <div class="lock-icon">🛡️</div>
+      <div class="lock-title">A180 哨兵控制台</div>
+      <div class="lock-sub">ACCESS VERIFICATION</div>
+      <input id="pwdInput" class="lock-input" type="password" inputmode="numeric" placeholder="輸入存取密碼" onkeydown="if(event.key==='Enter')doUnlock()">
+      <button class="lock-btn" onclick="doUnlock()">🔓 驗證進入</button>
+      <div id="lockErr" class="lock-err"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="badge">🛡️ CMC A180 SENTRY</div>
+    <h1>哨兵遠端控制台</h1>
+    <div id="logoutBadge" class="logout-badge">⏱ 5 秒後自動登出</div>
+    <div class="status-box">
+      <div id="stMain" class="st-main">讀取車機狀態中...</div>
+      <div id="stAddr" class="st-sub">位置：--</div>
+      <div id="stTime" class="st-sub">最後同步：--</div>
+    </div>
+    <div class="grid">
+      <button class="b-on" onclick="sendCmd('on')">🛡️<br>啟動哨兵</button>
+      <button class="b-off" onclick="sendCmd('off')">🔓<br>解除哨兵</button>
+      <button class="b-lock" onclick="sendCmd('lock')">🔒 車門上鎖</button>
+      <button class="b-unlock" onclick="sendCmd('unlock')">🔓 車門解鎖</button>
+      <button class="b-sub" onclick="sendCmd('photo')">📷 立即拍照</button>
+      <button class="b-sub" onclick="sendCmd('status')">📍 更新狀態</button>
+    </div>
+    <div id="toast" class="toast"></div>
+    <div id="photoBox" class="photo-box">
+      <img id="photoImg" src="" alt="最新現場照片">
+      <div class="photo-cap"><span>📸 最新拍攝畫面</span><span id="photoTime">--</span></div>
+    </div>
+  </div>
+
+<script>
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyO9zLzgbrXm1Ormo19iatgavuS9faRL7MobOg-zgJsn7rXWp0yFptIYkbrAxyve0YsiA/exec';
+  let lastShownImgTs = 0;
+  let waitingPhoto = false;
+  let sessionPwd = '';
+  let autoLogoutTimer = null;
+  let autoLogoutInterval = null;
+  let logoutRemain = 5;
+
+  function showToast(msg) {
+    document.getElementById('toast').textContent = msg;
+  }
+
+  function hideLock() {
+    document.getElementById('lockOverlay').style.display = 'none';
+    resetAutoLogout();
+  }
+
+  function forceLogout() {
+    if (autoLogoutTimer) { clearTimeout(autoLogoutTimer); autoLogoutTimer = null; }
+    if (autoLogoutInterval) { clearInterval(autoLogoutInterval); autoLogoutInterval = null; }
+    sessionPwd = '';
+    const inp = document.getElementById('pwdInput');
+    if (inp) inp.value = '';
+    document.getElementById('lockErr').textContent = '已逾時自動登出，請重新驗證';
+    document.getElementById('lockOverlay').style.display = 'flex';
+  }
+
+  function updateLogoutBadge() {
+    const b = document.getElementById('logoutBadge');
+    if (b) b.textContent = '⏱ ' + logoutRemain + ' 秒後自動登出';
+  }
+
+  function resetAutoLogout() {
+    if (!sessionPwd) return;
+    if (autoLogoutTimer) clearTimeout(autoLogoutTimer);
+    if (autoLogoutInterval) clearInterval(autoLogoutInterval);
+    logoutRemain = 5;
+    updateLogoutBadge();
+    autoLogoutInterval = setInterval(function() {
+      logoutRemain = Math.max(0, logoutRemain - 1);
+      updateLogoutBadge();
+    }, 1000);
+    autoLogoutTimer = setTimeout(forceLogout, 5000);
+  }
+
+  ['click', 'touchstart', 'mousemove', 'keydown'].forEach(function(evt) {
+    document.addEventListener(evt, resetAutoLogout, { passive: true });
+  });
+
+  async function apiGet(params) {
+    const qs = new URLSearchParams(params).toString();
+    const res = await fetch(API_URL + '?' + qs, { method: 'GET', redirect: 'follow' });
+    return await res.json();
+  }
+
+  async function doUnlock() {
+    const val = (document.getElementById('pwdInput').value || '').trim();
+    const err = document.getElementById('lockErr');
+    if (!val) { err.textContent = '請輸入密碼'; return; }
+    err.textContent = '驗證中...';
+    try {
+      const r = await apiGet({ action: 'verify_pwd', pwd: val });
+      if (r && r.ok) {
+        sessionPwd = val;
+        hideLock();
+        refreshStatus();
+      } else {
+        err.textContent = '❌ ' + ((r && r.err) || '密碼錯誤');
+        document.getElementById('pwdInput').value = '';
+      }
+    } catch (e) {
+      err.textContent = '❌ 連線失敗，請確認 Google Apps Script 已部署新版本';
+    }
+  }
+
+  async function loadLatestPhoto() {
+    try {
+      const p = await apiGet({ action: 'photo' });
+      if (!p || !p.ok || !p.dataUrl) return;
+      if (p.imgTs !== lastShownImgTs) {
+        lastShownImgTs = p.imgTs;
+        document.getElementById('photoImg').src = p.dataUrl;
+        document.getElementById('photoTime').textContent = new Date(p.imgTs).toLocaleTimeString('zh-TW');
+        document.getElementById('photoBox').style.display = 'block';
+        if (waitingPhoto) {
+          waitingPhoto = false;
+          showToast('✅ 已收到最新拍攝畫面！');
+        }
+      }
+    } catch (e) {}
+  }
+
+  function renderStatus(d) {
+    const m = document.getElementById('stMain');
+    if (!d || !d.online) {
+      m.textContent = (d && d.ts) ? '🟡 車機暫時離線' : '⚪ 等待車機連線同步';
+      m.className = 'st-main';
+    } else if (d.running) {
+      m.textContent = '🔴 哨兵監控中';
+      m.className = 'st-main st-on';
+    } else {
+      m.textContent = '🟢 待命中（未啟動）';
+      m.className = 'st-main st-off';
+    }
+    document.getElementById('stAddr').textContent = '位置：' + ((d && d.addr) || '--');
+    document.getElementById('stTime').textContent = '最後同步：' + ((d && d.ts) ? new Date(d.ts).toLocaleTimeString('zh-TW') : '--');
+    if (d && d.imgTs && d.imgTs > lastShownImgTs) {
+      loadLatestPhoto();
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const d = await apiGet({ action: 'status' });
+      renderStatus(d);
+    } catch (e) {
+      showToast('狀態讀取失敗');
+    }
+  }
+
+  async function sendCmd(c) {
+    const label = { on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' }[c];
+    if (c === 'photo') waitingPhoto = true;
+    showToast('傳送「' + label + '」中...');
+    try {
+      const d = await apiGet({ action: 'cmd', c: c, pwd: sessionPwd });
+      if (!d || !d.ok) { showToast('❌ ' + ((d && d.err) || '失敗')); return; }
+      showToast(c === 'photo' ? '📸 已通知車機拍照，約 5～8 秒顯示...' : ('✅ 已送出「' + label + '」，同步中...'));
+      setTimeout(refreshStatus, 2500);
+      setTimeout(refreshStatus, 5500);
+      if (c === 'photo') setTimeout(refreshStatus, 9000);
+    } catch (e) {
+      showToast('❌ 執行失敗，請稍後再試');
+    }
+  }
+</script>
+</body>
+</html>
