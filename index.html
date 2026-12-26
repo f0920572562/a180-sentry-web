@@ -147,7 +147,8 @@
       <button class="b-lock" onclick="sendCmd('lock')">🔒 車門上鎖</button>
       <button class="b-unlock" onclick="sendCmd('unlock')">🔓 車門解鎖</button>
       <button class="b-sub" onclick="sendCmd('photo')">📷 立即拍照</button>
-      <button class="b-sub" onclick="sendCmd('status')">📍 更新狀態</button>
+      <button id="liveBtn" class="b-sub" onclick="toggleLive()">🎥 即時監看</button>
+      <button class="b-sub" style="grid-column: span 2;" onclick="sendCmd('status')">📍 更新狀態</button>
     </div>
     <div id="toast" class="toast"></div>
     <div id="photoBox" class="photo-box">
@@ -160,6 +161,28 @@
   const API_URL = 'https://script.google.com/macros/s/AKfycbyO9zLzgbrXm1Ormo19iatgavuS9faRL7MobOg-zgJsn7rXWp0yFptIYkbrAxyve0YsiA/exec';
   let lastShownImgTs = 0;
   let waitingPhoto = false;
+  let liveTimer = null;
+  let liveActive = false;
+  function toggleLive() {
+    const btn = document.getElementById('liveBtn');
+    liveActive = !liveActive;
+    if (liveActive) {
+      btn.textContent = '⏹ 停止監看';
+      btn.style.background = 'linear-gradient(135deg, #be123c, #ff1744)';
+      showToast('🎥 已開啟即時監看（每 4 秒更新）');
+      sendCmd('photo');
+      liveTimer = setInterval(function() {
+        if (!sessionPwd) { toggleLive(); return; }
+        sendCmd('photo');
+        loadLatestPhoto();
+      }, 4000);
+    } else {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      btn.textContent = '🎥 即時監看';
+      btn.style.background = '';
+      showToast('已停止即時監看');
+    }
+  }
   let sessionPwd = '';
   let autoLogoutTimer = null;
   let autoLogoutInterval = null;
