@@ -287,10 +287,10 @@
     const label = { on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' }[c];
     if (c === 'photo') waitingPhoto = true;
     showToast('傳送「' + label + '」中...');
-    const qs = new URLSearchParams({ action: 'cmd', c: c, pwd: sessionPwd }).toString();
+    const qs = new URLSearchParams({ action: 'cmd', cmd: c, pwd: sessionPwd }).toString();
     const url = API_URL + '?' + qs;
     try {
-      const d = await apiGet({ action: 'cmd', c: c, pwd: sessionPwd });
+      const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd });
       if (!d || !d.ok) { showToast('❌ ' + ((d && d.err) || '失敗')); return; }
       showToast(c === 'photo' ? '📸 已通知車機拍照，約 5～8 秒顯示...' : ('✅ ' + (d.msg || ('已送出「' + label + '」，同步中...'))));
     } catch (e) {
