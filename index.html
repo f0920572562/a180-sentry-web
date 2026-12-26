@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>A180 哨兵控制台 V1.1</title>
+<title>A180 哨兵控制台 V1.2</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -164,10 +164,10 @@
       <button class="b-lock" onclick="sendCmd('lock')">🔒 車門上鎖</button>
       <button class="b-unlock" onclick="sendCmd('unlock')">🔓 車門解鎖</button>
       <button class="b-sub" onclick="sendCmd('photo')">📷 立即拍照</button>
-      <button id="liveBtn" class="b-sub" onclick="toggleLive()">🎥 即時監看</button>
-      <button class="b-sub" style="grid-column: span 2;" onclick="sendCmd('status')">📍 更新狀態</button>
+      <button class="b-sub" onclick="sendCmd('status')">📍 更新狀態</button>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="photoNotice" class="st-sub" role="status" aria-live="polite" style="text-align:center"></div>
     <div id="photoBox" class="photo-box">
       <img id="photoImg" alt="最新現場照片">
       <div class="photo-cap"><span>📸 最新拍攝畫面</span><span id="photoTime">--</span></div>
@@ -191,12 +191,18 @@
   let photoInFlight = null;
   let lastShownImgTs = 0;
   let waitingPhoto = false;
-  let liveTimer = null;
-  let liveActive = false;
+  let photoAfterTs = 0;
+  let knownImgTs = null;
+  let photoAttempt = 0;
+  let commandRevision = 0;
+
   const scheduled = new Set();
 
   function showToast(msg) {
     document.getElementById('toast').textContent = msg;
+  }
+  function showPhotoNotice(message) {
+    document.getElementById('photoNotice').textContent = message;
   }
   function clearSensitiveDisplay() {
     const main = document.getElementById('stMain');
@@ -208,14 +214,18 @@
     document.getElementById('photoTime').textContent = '--';
     document.getElementById('photoBox').style.display = 'none';
     lastShownImgTs = 0;
+    knownImgTs = null;
     waitingPhoto = false;
+    photoAfterTs = 0;
+    photoAttempt++;
     showToast('');
+    showPhotoNotice('');
   }
   function syncButtons() {
     const available = Boolean(sessionPwd) && Date.now() < sessionDeadline;
     const busy = commandPending || Date.now() < blockedUntil;
     document.querySelectorAll('.grid button').forEach(btn => {
-      btn.disabled = !available || (busy && !(btn.id === 'liveBtn' && liveActive));
+      btn.disabled = !available || busy;
     });
     document.getElementById('logoutBtn').disabled = !available;
     document.getElementById('idleMinutes').disabled = !available;
@@ -250,16 +260,6 @@
     updateLogoutBadge();
     syncButtons();
   }
-  function stopLive(notify = true) {
-    const wasLive = liveActive;
-    liveActive = false;
-    if (liveTimer !== null) { clearInterval(liveTimer); liveTimer = null; }
-    const btn = document.getElementById('liveBtn');
-    btn.textContent = '🎥 即時監看';
-    btn.style.background = '';
-    syncButtons();
-    if (wasLive && notify && isCurrent()) showToast('已停止即時監看');
-  }
   function forceLogout(reason = '已逾時自動登出，請重新驗證') {
     generation++;
     sessionPwd = '';
@@ -268,7 +268,7 @@
     if (autoLogoutInterval !== null) { clearInterval(autoLogoutInterval); autoLogoutInterval = null; }
     scheduled.forEach(id => clearTimeout(id));
     scheduled.clear();
-    stopLive(false);
+
     statusInFlight = null;
     photoInFlight = null;
     clearSensitiveDisplay();
@@ -287,10 +287,7 @@
   });
   document.getElementById('idleMinutes').addEventListener('change', resetAutoLogout);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && liveActive) {
-      stopLive(false);
-      if (isCurrent()) showToast('已暫停即時監看（網頁移至背景）');
-    } else if (!document.hidden && isCurrent()) {
+    if (!document.hidden && isCurrent()) {
       updateLogoutBadge();
       syncButtons();
     }
@@ -335,7 +332,7 @@
         err.textContent = '';
         document.getElementById('lockOverlay').style.display = 'none';
         startIdleTimer();
-        refreshStatus();
+        startLoginPhoto(id);
       } else {
         err.textContent = '❌ 密碼錯誤，請重新輸入';
       }
@@ -356,9 +353,23 @@
     }, delay);
     scheduled.add(timer);
   }
-  async function loadLatestPhoto(quiet = false) {
+  async function startLoginPhoto(id) {
+    const revision = commandRevision;
+    showPhotoNotice('登入成功，準備自動拍攝一張照片…');
+    // Read the previous image timestamp before taking a new photo, without loading the old image.
+    await refreshStatus(true, { readPhoto: false, timeout: 2500 });
+    if (!isCurrent(id)) return;
+    // A manual vehicle command takes precedence over an automatic photo on login.
+    if (document.hidden || commandRevision !== revision || commandPending || Date.now() < blockedUntil) {
+      if (!waitingPhoto) showPhotoNotice('本次自動拍照已略過，請視需要按立即拍照');
+      return;
+    }
+    sendCmd('photo', { automatic: true });
+  }
+  async function loadLatestPhoto(quiet = false, expectedAttempt = null) {
     const id = generation;
     if (!isCurrent(id) || photoInFlight === id) return;
+    if (expectedAttempt !== null && (!waitingPhoto || expectedAttempt !== photoAttempt)) return;
     photoInFlight = id;
     try {
       const p = await apiGet({ action: 'photo' }, 20000);
@@ -366,23 +377,27 @@
           !/^data:image\/(?:jpeg|png|webp);base64,/i.test(p.dataUrl)) return;
       const ts = Number(p.imgTs);
       if (!Number.isFinite(ts) || ts <= 0) return;
-      if (ts !== lastShownImgTs) {
+      if (expectedAttempt !== null && (!waitingPhoto || expectedAttempt !== photoAttempt)) return;
+      // Never mistake a previously saved image for this request's newer photo.
+      if (waitingPhoto && ts <= photoAfterTs) return;
+      knownImgTs = Math.max(knownImgTs ?? 0, ts);
+      if (ts > lastShownImgTs) {
         lastShownImgTs = ts;
         document.getElementById('photoImg').src = p.dataUrl;
         document.getElementById('photoTime').textContent = new Date(ts).toLocaleTimeString('zh-TW');
         document.getElementById('photoBox').style.display = 'block';
         if (waitingPhoto) {
           waitingPhoto = false;
-          showToast('✅ 已載入最新車機照片');
+          showPhotoNotice('✅ 已載入較新的車機照片');
         }
       }
     } catch (e) {
-      if (isCurrent(id) && !quiet) showToast('影像讀取失敗，下次更新再試');
+      if (isCurrent(id) && !quiet) showPhotoNotice('影像讀取失敗，請稍後更新');
     } finally {
       if (photoInFlight === id) photoInFlight = null;
     }
   }
-  function renderStatus(d, id) {
+  function renderStatus(d, id, readPhoto = true) {
     if (!isCurrent(id)) return;
     const m = document.getElementById('stMain');
     if (!d || !d.online) {
@@ -397,17 +412,22 @@
     }
     document.getElementById('stAddr').textContent = '位置：' + ((d && d.addr) || '--');
     document.getElementById('stTime').textContent = '最後同步：' + ((d && d.ts) ? new Date(Number(d.ts)).toLocaleTimeString('zh-TW') : '--');
-    if (d && Number(d.imgTs) > lastShownImgTs) loadLatestPhoto(true);
+    const imageTs = d?.imgTs == null || d.imgTs === '' ? NaN : Number(d.imgTs);
+    if (Number.isFinite(imageTs) && imageTs >= 0) knownImgTs = Math.max(knownImgTs ?? 0, imageTs);
+    if (readPhoto && imageTs > lastShownImgTs && (!waitingPhoto || imageTs > photoAfterTs)) {
+      loadLatestPhoto(true, waitingPhoto ? photoAttempt : null);
+    }
   }
-  async function refreshStatus(quiet = false) {
+  async function refreshStatus(quiet = false, { readPhoto = true, timeout = 15000 } = {}) {
     const id = generation;
     if (!isCurrent(id) || statusInFlight === id) return;
     statusInFlight = id;
     try {
-      const d = await apiGet({ action: 'status' });
+      const d = await apiGet({ action: 'status' }, timeout);
       if (!isCurrent(id)) return;
       if (!d || d.ok !== true) throw new Error('Status not confirmed');
-      renderStatus(d, id);
+      renderStatus(d, id, readPhoto);
+      return d;
     } catch (e) {
       if (isCurrent(id)) {
         const m = document.getElementById('stMain');
@@ -419,76 +439,75 @@
       if (statusInFlight === id) statusInFlight = null;
     }
   }
-  function scheduleStatusChecks(c, id) {
-    schedule(() => refreshStatus(true), 2500, id);
-    schedule(() => refreshStatus(true), 6000, id);
-    if (c === 'photo') {
-      [6000, 10000, 15000].forEach(ms => schedule(() => loadLatestPhoto(true), ms, id));
+  function scheduleStatusChecks(c, id, attempt = null) {
+    if (c !== 'photo') {
+      schedule(() => refreshStatus(true), 2500, id);
+      schedule(() => refreshStatus(true), 6000, id);
+      return;
     }
+    // Finite read-only retrieval window. Never resend a photo command.
+    const pending = () => waitingPhoto && attempt === photoAttempt;
+    [2500, 6000].forEach(ms => schedule(() => {
+      if (pending()) refreshStatus(true);
+    }, ms, id));
+    [6000, 10000, 15000, 24000].forEach(ms => schedule(() => {
+      if (pending()) loadLatestPhoto(true, attempt);
+    }, ms, id));
+    schedule(() => {
+      if (!pending()) return;
+      waitingPhoto = false;
+      showPhotoNotice('尚未確認新照片，未自動重拍；請稍後查看或手動拍照');
+    }, 35000, id);
   }
-  async function sendCmd(c, fromLive = false) {
+  async function sendCmd(c, { automatic = false } = {}) {
     if (!Object.prototype.hasOwnProperty.call(CMD_LABEL, c)) return;
     const id = generation;
     if (!isCurrent(id) || document.hidden) return;
-    // Do not mix a live photo timer with a manual command on the shared car command queue.
-    if (liveActive && !fromLive) stopLive(false);
     if (commandPending || Date.now() < blockedUntil) {
-      if (!fromLive) showToast('指令處理中或冷卻中，請稍候');
+      if (!automatic) showToast('指令處理中或冷卻中，請稍候');
       return;
     }
     const label = CMD_LABEL[c];
+    const notify = automatic ? showPhotoNotice : showToast;
+    commandRevision++;
     commandPending = true;
     syncButtons();
-    showToast('傳送「' + label + '」中...');
+    notify(automatic ? '📸 登入成功，正在自動拍攝一張照片…' : '傳送「' + label + '」中...');
     let uncertain = false;
-    if (c === 'photo') waitingPhoto = true;
+    let attempt = null;
+    if (c === 'photo') {
+      attempt = ++photoAttempt;
+      waitingPhoto = true;
+      // If the previous timestamp could not be retrieved, use the request time conservatively.
+      photoAfterTs = Math.max(lastShownImgTs, knownImgTs ?? Date.now());
+      showPhotoNotice('📸 等待一張新照片…');
+    }
     try {
-      const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd });
+      const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd }, automatic ? 5000 : 15000);
       if (!isCurrent(id)) return;
       if (!d || d.ok !== true) {
-        waitingPhoto = false;
-        if (fromLive) stopLive(false);
-        showToast('❌ 伺服器回報「' + label + '」未受理，請確認登入或連線狀態');
+        if (c === 'photo') {
+          waitingPhoto = false;
+          showPhotoNotice('拍照未受理，請確認車機連線');
+        }
+        notify('❌ 伺服器回報「' + label + '」未受理，請確認登入或連線狀態');
         return;
       }
-      showToast(c === 'photo'
+      notify(c === 'photo'
         ? '📸 伺服器已受理拍照，等待車機上傳'
         : '✅ 伺服器已受理「' + label + '」，請確認實際車況');
-      scheduleStatusChecks(c, id);
+      scheduleStatusChecks(c, id, attempt);
     } catch (e) {
       uncertain = true;
       if (!isCurrent(id)) return;
-      waitingPhoto = false;
-      if (fromLive) stopLive(false);
-      // No no-cors retry: the server may already have executed the first request.
-      showToast('⚠️「' + label + '」結果未確認，未自動重送；請先確認實際車況');
-      scheduleStatusChecks(c, id);
+      // Do not retry a command whose outcome is uncertain. Read-only polling can still find a new image.
+      notify('⚠️「' + label + '」結果未確認，未自動重送；請先確認實際車況');
+      scheduleStatusChecks(c, id, attempt);
     } finally {
       commandPending = false;
       blockedUntil = Math.max(blockedUntil, Date.now() + (uncertain ? 5000 : 2000));
       syncButtons();
     }
-  }
-  function toggleLive() {
-    if (!isCurrent() || document.hidden) return;
-    if (liveActive) { stopLive(); return; }
-    if (commandPending || Date.now() < blockedUntil) {
-      showToast('指令處理中，請稍候');
-      return;
-    }
-    liveActive = true;
-    const id = generation;
-    const btn = document.getElementById('liveBtn');
-    btn.textContent = '⏹ 停止監看';
-    btn.style.background = 'linear-gradient(135deg, #be123c, #ff1744)';
-    showToast('🎥 已開啟即時監看（每 4 秒更新）');
-    const tick = () => {
-      if (!isCurrent(id) || !liveActive || document.hidden) { stopLive(false); return; }
-      if (!commandPending && Date.now() >= blockedUntil) sendCmd('photo', true);
-      loadLatestPhoto(true);
-    };
-    liveTimer = setInterval(tick, 4000);
-    tick();
   }
   clearSensitiveDisplay();
   updateLogoutBadge();
