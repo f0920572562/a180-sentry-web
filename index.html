@@ -135,7 +135,6 @@
   <div class="card">
     <div class="badge">🛡️ CMC A180 SENTRY</div>
     <h1>哨兵遠端控制台</h1>
-    <div id="logoutBadge" class="logout-badge">⏱ 30 秒後自動登出</div>
     <div class="status-box">
       <div id="stMain" class="st-main">讀取車機狀態中...</div>
       <div id="stAddr" class="st-sub">位置：--</div>
@@ -194,7 +193,6 @@
 
   function hideLock() {
     document.getElementById('lockOverlay').style.display = 'none';
-    resetAutoLogout();
   }
 
   function forceLogout() {
@@ -207,23 +205,8 @@
     document.getElementById('lockOverlay').style.display = 'flex';
   }
 
-  function updateLogoutBadge() {
-    const b = document.getElementById('logoutBadge');
-    if (b) b.textContent = '⏱ ' + logoutRemain + ' 秒後自動登出';
-  }
-
-  function resetAutoLogout() {
-    if (!sessionPwd) return;
-    if (autoLogoutTimer) clearTimeout(autoLogoutTimer);
-    if (autoLogoutInterval) clearInterval(autoLogoutInterval);
-    logoutRemain = 30;
-    updateLogoutBadge();
-    autoLogoutInterval = setInterval(function() {
-      logoutRemain = Math.max(0, logoutRemain - 1);
-      updateLogoutBadge();
-    }, 1000);
-    autoLogoutTimer = setTimeout(forceLogout, 30000);
-  }
+  function updateLogoutBadge() {}
+  function resetAutoLogout() {}
 
   ['click', 'touchstart', 'mousemove', 'keydown'].forEach(function(evt) {
     document.addEventListener(evt, resetAutoLogout, { passive: true });
