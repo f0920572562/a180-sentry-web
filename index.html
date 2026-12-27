@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>A180 哨兵控制台 V1.2</title>
+<title>A180 哨兵控制台 V1.3</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -175,9 +175,8 @@
   </div>
 
 <script>
-  const API_URL = 'https://script.google.com/macros/s/AKfycbyO9zLzgbrXm1Ormo19iatgavuS9faRL7MobOg-zgJsn7rXWp0yFptIYkbrAxyve0YsiA/exec';
-  // V1.1: browser-side safety only. Existing GAS protocol remains unchanged.
-  // Backend permissions and GET credential handling require a separate update.
+  const API_URL = 'https://script.google.com/macros/s/AKfycbx6IxPxihOdP-1-V-bTBvqP07poEV2jdLIXgEf_vTsyALHwOInzKjTTdLkZh4RF0h8/exec';
+  // V1.3: verify_pwd and sendCmd switched to POST (text/plain) to avoid leaking pwd in query strings.
   const CMD_LABEL = Object.freeze({ on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' });
   const IDLE_MINUTES = [1, 2, 5, 10];
   let sessionPwd = '';
@@ -280,7 +279,6 @@
     document.getElementById('lockOverlay').style.display = 'flex';
     updateLogoutBadge();
     syncButtons();
-    // A previously submitted command may still be executing. Never resend it from here.
   }
   ['click', 'touchstart', 'keydown'].forEach(evt => {
     document.addEventListener(evt, resetAutoLogout, { passive: true });
@@ -311,6 +309,23 @@
       clearTimeout(timer);
     }
   }
+  async function apiPost(payload, timeout = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(API_URL, {
+        method: 'POST', redirect: 'follow', cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error('API response not confirmed');
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function doUnlock() {
     if (sessionPwd || loginPending) return;
     const inp = document.getElementById('pwdInput');
@@ -325,7 +340,7 @@
     inp.value = '';
     err.textContent = '驗證中...';
     try {
-      const r = await apiGet({ action: 'verify_pwd', pwd: val });
+      const r = await apiPost({ action: 'verify_pwd', pwd: val });
       if (id !== generation) return;
       if (r && r.ok === true) {
         sessionPwd = val;
@@ -356,10 +371,8 @@
   async function startLoginPhoto(id) {
     const revision = commandRevision;
     showPhotoNotice('登入成功，準備自動拍攝一張照片…');
-    // Read the previous image timestamp before taking a new photo, without loading the old image.
     await refreshStatus(true, { readPhoto: false, timeout: 2500 });
     if (!isCurrent(id)) return;
-    // A manual vehicle command takes precedence over an automatic photo on login.
     if (document.hidden || commandRevision !== revision || commandPending || Date.now() < blockedUntil) {
       if (!waitingPhoto) showPhotoNotice('本次自動拍照已略過，請視需要按立即拍照');
       return;
@@ -378,7 +391,6 @@
       const ts = Number(p.imgTs);
       if (!Number.isFinite(ts) || ts <= 0) return;
       if (expectedAttempt !== null && (!waitingPhoto || expectedAttempt !== photoAttempt)) return;
-      // Never mistake a previously saved image for this request's newer photo.
       if (waitingPhoto && ts <= photoAfterTs) return;
       knownImgTs = Math.max(knownImgTs ?? 0, ts);
       if (ts > lastShownImgTs) {
@@ -445,7 +457,6 @@
       schedule(() => refreshStatus(true), 6000, id);
       return;
     }
-    // Finite read-only retrieval window. Never resend a photo command.
     const pending = () => waitingPhoto && attempt === photoAttempt;
     [2500, 6000].forEach(ms => schedule(() => {
       if (pending()) refreshStatus(true);
@@ -478,12 +489,11 @@
     if (c === 'photo') {
       attempt = ++photoAttempt;
       waitingPhoto = true;
-      // If the previous timestamp could not be retrieved, use the request time conservatively.
       photoAfterTs = Math.max(lastShownImgTs, knownImgTs ?? Date.now());
       showPhotoNotice('📸 等待一張新照片…');
     }
     try {
-      const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd }, automatic ? 5000 : 15000);
+      const d = await apiPost({ action: 'cmd', cmd: c, pwd: sessionPwd }, automatic ? 5000 : 15000);
       if (!isCurrent(id)) return;
       if (!d || d.ok !== true) {
         if (c === 'photo') {
@@ -500,7 +510,6 @@
     } catch (e) {
       uncertain = true;
       if (!isCurrent(id)) return;
-      // Do not retry a command whose outcome is uncertain. Read-only polling can still find a new image.
       notify('⚠️「' + label + '」結果未確認，未自動重送；請先確認實際車況');
       scheduleStatusChecks(c, id, attempt);
     } finally {
