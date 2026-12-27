@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>A180 哨兵控制台 V1.3</title>
+<title>A180 哨兵控制台</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -31,19 +31,6 @@
     font-size: 12px; color: #ffd166; margin: 0 0 10px;
     text-align: right; font-weight: 700;
   }
-  .session-tools {
-    display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 8px; margin-bottom: 10px;
-  }
-  .session-settings { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #b6c9e6; }
-  .session-settings select {
-    max-width: 100%; border-radius: 8px; border: 1px solid rgba(0,229,255,0.35);
-    background: #0b1e36; color: #fff; padding: 6px;
-  }
-  .session-tools .logout-badge { margin: 0; text-align: left; }
-  .logout-btn { background: rgba(255,255,255,0.1); padding: 8px 12px; font-size: 13px;
-    border-radius: 10px; border: 1px solid rgba(255,255,255,0.2); }
-  button:disabled { opacity: .52; cursor: not-allowed; transform: none; box-shadow: none; }
   .status-box {
     border-radius: 16px; padding: 14px 16px; margin-bottom: 16px;
     background: rgba(0,0,0,0.32); border: 1px solid rgba(255,255,255,0.1);
@@ -139,8 +126,8 @@
       <div class="lock-icon">🛡️</div>
       <div class="lock-title">A180 哨兵控制台</div>
       <div class="lock-sub">ACCESS VERIFICATION</div>
-      <input id="pwdInput" class="lock-input" type="password" inputmode="numeric" placeholder="輸入存取密碼" autocomplete="off" onkeydown="if(event.key==='Enter')doUnlock()">
-      <button id="loginBtn" class="lock-btn" onclick="doUnlock()">🔓 驗證進入</button>
+      <input id="pwdInput" class="lock-input" type="password" inputmode="numeric" placeholder="輸入存取密碼" onkeydown="if(event.key==='Enter')doUnlock()">
+      <button class="lock-btn" onclick="doUnlock()">🔓 驗證進入</button>
       <div id="lockErr" class="lock-err"></div>
     </div>
   </div>
@@ -148,13 +135,8 @@
   <div class="card">
     <div class="badge">🛡️ CMC A180 SENTRY</div>
     <h1>哨兵遠端控制台</h1>
-    <div class="session-tools">
-      <span id="logoutBadge" class="logout-badge">尚未驗證</span>
-      <label class="session-settings">閒置登出 <select id="idleMinutes" aria-label="閒置登出時間"><option value="1">1 分鐘</option><option value="2" selected>2 分鐘</option><option value="5">5 分鐘</option><option value="10">10 分鐘</option></select></label>
-      <button id="logoutBtn" class="logout-btn" onclick="forceLogout('已登出，請重新驗證')">登出</button>
-    </div>
     <div class="status-box">
-      <div id="stMain" class="st-main">尚未驗證</div>
+      <div id="stMain" class="st-main">讀取車機狀態中...</div>
       <div id="stAddr" class="st-sub">位置：--</div>
       <div id="stTime" class="st-sub">最後同步：--</div>
     </div>
@@ -164,253 +146,116 @@
       <button class="b-lock" onclick="sendCmd('lock')">🔒 車門上鎖</button>
       <button class="b-unlock" onclick="sendCmd('unlock')">🔓 車門解鎖</button>
       <button class="b-sub" onclick="sendCmd('photo')">📷 立即拍照</button>
-      <button class="b-sub" onclick="sendCmd('status')">📍 更新狀態</button>
+      <button id="liveBtn" class="b-sub" onclick="toggleLive()">🎥 即時監看</button>
+      <button class="b-sub" style="grid-column: span 2;" onclick="sendCmd('status')">📍 更新狀態</button>
     </div>
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <div id="photoNotice" class="st-sub" role="status" aria-live="polite" style="text-align:center"></div>
+    <div id="toast" class="toast"></div>
     <div id="photoBox" class="photo-box">
-      <img id="photoImg" alt="最新現場照片">
+      <img id="photoImg" src="" alt="最新現場照片">
       <div class="photo-cap"><span>📸 最新拍攝畫面</span><span id="photoTime">--</span></div>
     </div>
   </div>
 
 <script>
-  const API_URL = 'https://script.google.com/macros/s/AKfycbx6IxPxihOdP-1-V-bTBvqP07poEV2jdLIXgEf_vTsyALHwOInzKjTTdLkZh4RF0h8/exec';
-  // V1.3: verify_pwd and sendCmd switched to POST (text/plain) to avoid leaking pwd in query strings.
-  const CMD_LABEL = Object.freeze({ on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' });
-  const IDLE_MINUTES = [1, 2, 5, 10];
-  let sessionPwd = '';
-  let generation = 0;
-  let loginPending = false;
-  let sessionDeadline = 0;
-  let autoLogoutInterval = null;
-  let commandPending = false;
-  let blockedUntil = 0;
-  let statusInFlight = null;
-  let photoInFlight = null;
+  const API_URL = 'https://script.google.com/macros/s/AKfycbyO9zLzgbrXm1Ormo19iatgavuS9faRL7MobOg-zgJsn7rXWp0yFptIYkbrAxyve0YsiA/exec';
   let lastShownImgTs = 0;
   let waitingPhoto = false;
-  let photoAfterTs = 0;
-  let knownImgTs = null;
-  let photoAttempt = 0;
-  let commandRevision = 0;
-
-  const scheduled = new Set();
+  let liveTimer = null;
+  let liveActive = false;
+  function toggleLive() {
+    const btn = document.getElementById('liveBtn');
+    liveActive = !liveActive;
+    if (liveActive) {
+      btn.textContent = '⏹ 停止監看';
+      btn.style.background = 'linear-gradient(135deg, #be123c, #ff1744)';
+      showToast('🎥 已開啟即時監看（每 4 秒更新）');
+      sendCmd('photo');
+      liveTimer = setInterval(function() {
+        if (!sessionPwd) { toggleLive(); return; }
+        sendCmd('photo');
+        loadLatestPhoto();
+      }, 4000);
+    } else {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      btn.textContent = '🎥 即時監看';
+      btn.style.background = '';
+      showToast('已停止即時監看');
+    }
+  }
+  let sessionPwd = '';
+  let autoLogoutTimer = null;
+  let autoLogoutInterval = null;
+  let logoutRemain = 30;
 
   function showToast(msg) {
     document.getElementById('toast').textContent = msg;
   }
-  function showPhotoNotice(message) {
-    document.getElementById('photoNotice').textContent = message;
-  }
-  function clearSensitiveDisplay() {
-    const main = document.getElementById('stMain');
-    main.textContent = '尚未驗證';
-    main.className = 'st-main';
-    document.getElementById('stAddr').textContent = '位置：--';
-    document.getElementById('stTime').textContent = '最後同步：--';
-    document.getElementById('photoImg').removeAttribute('src');
-    document.getElementById('photoTime').textContent = '--';
-    document.getElementById('photoBox').style.display = 'none';
-    lastShownImgTs = 0;
-    knownImgTs = null;
-    waitingPhoto = false;
-    photoAfterTs = 0;
-    photoAttempt++;
-    showToast('');
-    showPhotoNotice('');
-  }
-  function syncButtons() {
-    const available = Boolean(sessionPwd) && Date.now() < sessionDeadline;
-    const busy = commandPending || Date.now() < blockedUntil;
-    document.querySelectorAll('.grid button').forEach(btn => {
-      btn.disabled = !available || busy;
-    });
-    document.getElementById('logoutBtn').disabled = !available;
-    document.getElementById('idleMinutes').disabled = !available;
-  }
-  function updateLogoutBadge() {
-    const b = document.getElementById('logoutBadge');
-    if (!sessionPwd) { b.textContent = '尚未驗證'; return; }
-    const seconds = Math.max(0, Math.ceil((sessionDeadline - Date.now()) / 1000));
-    b.textContent = '⏱ ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' 後登出';
-  }
-  function isCurrent(id = generation) {
-    if (!sessionPwd || id !== generation) return false;
-    if (Date.now() >= sessionDeadline) {
-      forceLogout();
-      return false;
-    }
-    return true;
-  }
-  function resetAutoLogout() {
-    if (!isCurrent()) return;
-    const choice = Number(document.getElementById('idleMinutes').value);
-    sessionDeadline = Date.now() + (IDLE_MINUTES.includes(choice) ? choice : 2) * 60000;
-    updateLogoutBadge();
-  }
-  function startIdleTimer() {
-    const choice = Number(document.getElementById('idleMinutes').value);
-    sessionDeadline = Date.now() + (IDLE_MINUTES.includes(choice) ? choice : 2) * 60000;
-    if (autoLogoutInterval !== null) clearInterval(autoLogoutInterval);
-    autoLogoutInterval = setInterval(() => {
-      if (isCurrent()) { updateLogoutBadge(); syncButtons(); }
-    }, 250);
-    updateLogoutBadge();
-    syncButtons();
-  }
-  function forceLogout(reason = '已逾時自動登出，請重新驗證') {
-    generation++;
-    sessionPwd = '';
-    sessionDeadline = 0;
-    loginPending = false;
-    if (autoLogoutInterval !== null) { clearInterval(autoLogoutInterval); autoLogoutInterval = null; }
-    scheduled.forEach(id => clearTimeout(id));
-    scheduled.clear();
 
-    statusInFlight = null;
-    photoInFlight = null;
-    clearSensitiveDisplay();
-    const inp = document.getElementById('pwdInput');
-    inp.value = '';
-    inp.disabled = false;
-    document.getElementById('loginBtn').disabled = false;
-    document.getElementById('lockErr').textContent = reason;
-    document.getElementById('lockOverlay').style.display = 'flex';
-    updateLogoutBadge();
-    syncButtons();
+  function hideLock() {
+    document.getElementById('lockOverlay').style.display = 'none';
   }
-  ['click', 'touchstart', 'keydown'].forEach(evt => {
+
+  function forceLogout() {
+    if (autoLogoutTimer) { clearTimeout(autoLogoutTimer); autoLogoutTimer = null; }
+    if (autoLogoutInterval) { clearInterval(autoLogoutInterval); autoLogoutInterval = null; }
+    sessionPwd = '';
+    const inp = document.getElementById('pwdInput');
+    if (inp) inp.value = '';
+    document.getElementById('lockErr').textContent = '已逾時自動登出，請重新驗證';
+    document.getElementById('lockOverlay').style.display = 'flex';
+  }
+
+  function updateLogoutBadge() {}
+  function resetAutoLogout() {}
+
+  ['click', 'touchstart', 'mousemove', 'keydown'].forEach(function(evt) {
     document.addEventListener(evt, resetAutoLogout, { passive: true });
   });
-  document.getElementById('idleMinutes').addEventListener('change', resetAutoLogout);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && isCurrent()) {
-      updateLogoutBadge();
-      syncButtons();
-    }
-  });
-  window.addEventListener('pagehide', () => {
-    if (sessionPwd || loginPending) forceLogout('已登出，請重新驗證');
-  });
 
-  async function apiGet(params, timeout = 15000) {
+  async function apiGet(params) {
     const qs = new URLSearchParams(params).toString();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const response = await fetch(API_URL + '?' + qs, {
-        method: 'GET', redirect: 'follow', cache: 'no-store',
-        referrerPolicy: 'no-referrer', signal: controller.signal
-      });
-      if (!response.ok) throw new Error('API response not confirmed');
-      return await response.json();
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await fetch(API_URL + '?' + qs, { method: 'GET', redirect: 'follow' });
+    return await res.json();
   }
-  async function apiPost(payload, timeout = 15000) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    try {
-      const response = await fetch(API_URL, {
-        method: 'POST', redirect: 'follow', cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      });
-      if (!response.ok) throw new Error('API response not confirmed');
-      return await response.json();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+
   async function doUnlock() {
-    if (sessionPwd || loginPending) return;
-    const inp = document.getElementById('pwdInput');
-    const btn = document.getElementById('loginBtn');
+    const val = (document.getElementById('pwdInput').value || '').trim();
     const err = document.getElementById('lockErr');
-    const val = (inp.value || '').trim();
     if (!val) { err.textContent = '請輸入密碼'; return; }
-    const id = ++generation;
-    loginPending = true;
-    inp.disabled = true;
-    btn.disabled = true;
-    inp.value = '';
     err.textContent = '驗證中...';
     try {
-      const r = await apiPost({ action: 'verify_pwd', pwd: val });
-      if (id !== generation) return;
-      if (r && r.ok === true) {
+      const r = await apiGet({ action: 'verify_pwd', pwd: val });
+      if (r && r.ok) {
         sessionPwd = val;
-        err.textContent = '';
-        document.getElementById('lockOverlay').style.display = 'none';
-        startIdleTimer();
-        startLoginPhoto(id);
+        hideLock();
+        refreshStatus();
       } else {
-        err.textContent = '❌ 密碼錯誤，請重新輸入';
+        err.textContent = '❌ ' + ((r && r.err) || '密碼錯誤');
+        document.getElementById('pwdInput').value = '';
       }
     } catch (e) {
-      if (id === generation) err.textContent = '❌ 驗證連線失敗，請再試一次';
-    } finally {
-      if (id === generation) {
-        loginPending = false;
-        inp.disabled = false;
-        btn.disabled = false;
-      }
+      err.textContent = '❌ 連線失敗，請確認 Google Apps Script 已部署新版本';
     }
   }
-  function schedule(fn, delay, id) {
-    const timer = setTimeout(() => {
-      scheduled.delete(timer);
-      if (isCurrent(id)) fn();
-    }, delay);
-    scheduled.add(timer);
-  }
-  async function startLoginPhoto(id) {
-    const revision = commandRevision;
-    showPhotoNotice('登入成功，準備自動拍攝一張照片…');
-    await refreshStatus(true, { readPhoto: false, timeout: 2500 });
-    if (!isCurrent(id)) return;
-    if (document.hidden || commandRevision !== revision || commandPending || Date.now() < blockedUntil) {
-      if (!waitingPhoto) showPhotoNotice('本次自動拍照已略過，請視需要按立即拍照');
-      return;
-    }
-    sendCmd('photo', { automatic: true });
-  }
-  async function loadLatestPhoto(quiet = false, expectedAttempt = null) {
-    const id = generation;
-    if (!isCurrent(id) || photoInFlight === id) return;
-    if (expectedAttempt !== null && (!waitingPhoto || expectedAttempt !== photoAttempt)) return;
-    photoInFlight = id;
+
+  async function loadLatestPhoto() {
     try {
-      const p = await apiGet({ action: 'photo' }, 20000);
-      if (!isCurrent(id) || !p || p.ok !== true || typeof p.dataUrl !== 'string' ||
-          !/^data:image\/(?:jpeg|png|webp);base64,/i.test(p.dataUrl)) return;
-      const ts = Number(p.imgTs);
-      if (!Number.isFinite(ts) || ts <= 0) return;
-      if (expectedAttempt !== null && (!waitingPhoto || expectedAttempt !== photoAttempt)) return;
-      if (waitingPhoto && ts <= photoAfterTs) return;
-      knownImgTs = Math.max(knownImgTs ?? 0, ts);
-      if (ts > lastShownImgTs) {
-        lastShownImgTs = ts;
+      const p = await apiGet({ action: 'photo' });
+      if (!p || !p.ok || !p.dataUrl) return;
+      if (p.imgTs !== lastShownImgTs) {
+        lastShownImgTs = p.imgTs;
         document.getElementById('photoImg').src = p.dataUrl;
-        document.getElementById('photoTime').textContent = new Date(ts).toLocaleTimeString('zh-TW');
+        document.getElementById('photoTime').textContent = new Date(p.imgTs).toLocaleTimeString('zh-TW');
         document.getElementById('photoBox').style.display = 'block';
         if (waitingPhoto) {
           waitingPhoto = false;
-          showPhotoNotice('✅ 已載入較新的車機照片');
+          showToast('✅ 已收到最新拍攝畫面！');
         }
       }
-    } catch (e) {
-      if (isCurrent(id) && !quiet) showPhotoNotice('影像讀取失敗，請稍後更新');
-    } finally {
-      if (photoInFlight === id) photoInFlight = null;
-    }
+    } catch (e) {}
   }
-  function renderStatus(d, id, readPhoto = true) {
-    if (!isCurrent(id)) return;
+
+  function renderStatus(d) {
     const m = document.getElementById('stMain');
     if (!d || !d.online) {
       m.textContent = (d && d.ts) ? '🟡 車機暫時離線' : '⚪ 等待車機連線同步';
@@ -423,104 +268,49 @@
       m.className = 'st-main st-off';
     }
     document.getElementById('stAddr').textContent = '位置：' + ((d && d.addr) || '--');
-    document.getElementById('stTime').textContent = '最後同步：' + ((d && d.ts) ? new Date(Number(d.ts)).toLocaleTimeString('zh-TW') : '--');
-    const imageTs = d?.imgTs == null || d.imgTs === '' ? NaN : Number(d.imgTs);
-    if (Number.isFinite(imageTs) && imageTs >= 0) knownImgTs = Math.max(knownImgTs ?? 0, imageTs);
-    if (readPhoto && imageTs > lastShownImgTs && (!waitingPhoto || imageTs > photoAfterTs)) {
-      loadLatestPhoto(true, waitingPhoto ? photoAttempt : null);
+    document.getElementById('stTime').textContent = '最後同步：' + ((d && d.ts) ? new Date(d.ts).toLocaleTimeString('zh-TW') : '--');
+    if (d && d.imgTs && d.imgTs > lastShownImgTs) {
+      loadLatestPhoto();
     }
   }
-  async function refreshStatus(quiet = false, { readPhoto = true, timeout = 15000 } = {}) {
-    const id = generation;
-    if (!isCurrent(id) || statusInFlight === id) return;
-    statusInFlight = id;
+
+  async function refreshStatus() {
     try {
-      const d = await apiGet({ action: 'status' }, timeout);
-      if (!isCurrent(id)) return;
-      if (!d || d.ok !== true) throw new Error('Status not confirmed');
-      renderStatus(d, id, readPhoto);
-      return d;
+      const d = await apiGet({ action: 'status' });
+      renderStatus(d);
     } catch (e) {
-      if (isCurrent(id)) {
-        const m = document.getElementById('stMain');
-        m.textContent = '🟡 狀態讀取失敗';
-        m.className = 'st-main';
-        if (!quiet) showToast('狀態讀取失敗，請稍後更新');
-      }
-    } finally {
-      if (statusInFlight === id) statusInFlight = null;
+      showToast('狀態讀取失敗');
     }
   }
-  function scheduleStatusChecks(c, id, attempt = null) {
-    if (c !== 'photo') {
-      schedule(() => refreshStatus(true), 2500, id);
-      schedule(() => refreshStatus(true), 6000, id);
-      return;
-    }
-    const pending = () => waitingPhoto && attempt === photoAttempt;
-    [2500, 6000].forEach(ms => schedule(() => {
-      if (pending()) refreshStatus(true);
-    }, ms, id));
-    [6000, 10000, 15000, 24000].forEach(ms => schedule(() => {
-      if (pending()) loadLatestPhoto(true, attempt);
-    }, ms, id));
-    schedule(() => {
-      if (!pending()) return;
-      waitingPhoto = false;
-      showPhotoNotice('尚未確認新照片，未自動重拍；請稍後查看或手動拍照');
-    }, 35000, id);
-  }
-  async function sendCmd(c, { automatic = false } = {}) {
-    if (!Object.prototype.hasOwnProperty.call(CMD_LABEL, c)) return;
-    const id = generation;
-    if (!isCurrent(id) || document.hidden) return;
-    if (commandPending || Date.now() < blockedUntil) {
-      if (!automatic) showToast('指令處理中或冷卻中，請稍候');
-      return;
-    }
-    const label = CMD_LABEL[c];
-    const notify = automatic ? showPhotoNotice : showToast;
-    commandRevision++;
-    commandPending = true;
-    syncButtons();
-    notify(automatic ? '📸 登入成功，正在自動拍攝一張照片…' : '傳送「' + label + '」中...');
-    let uncertain = false;
-    let attempt = null;
-    if (c === 'photo') {
-      attempt = ++photoAttempt;
-      waitingPhoto = true;
-      photoAfterTs = Math.max(lastShownImgTs, knownImgTs ?? Date.now());
-      showPhotoNotice('📸 等待一張新照片…');
-    }
+
+  async function sendCmd(c) {
+    const label = { on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' }[c];
+    if (c === 'photo') waitingPhoto = true;
+    showToast('傳送「' + label + '」中...');
+    const qs = new URLSearchParams({ action: 'cmd', cmd: c, pwd: sessionPwd }).toString();
+    const url = API_URL + '?' + qs;
     try {
-      const d = await apiPost({ action: 'cmd', cmd: c, pwd: sessionPwd }, automatic ? 5000 : 15000);
-      if (!isCurrent(id)) return;
-      if (!d || d.ok !== true) {
-        if (c === 'photo') {
-          waitingPhoto = false;
-          showPhotoNotice('拍照未受理，請確認車機連線');
-        }
-        notify('❌ 伺服器回報「' + label + '」未受理，請確認登入或連線狀態');
+      const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd });
+      if (!d || !d.ok) { showToast('❌ ' + ((d && d.err) || '失敗')); return; }
+      showToast(c === 'photo' ? '📸 已通知車機拍照，約 5～8 秒顯示...' : ('✅ ' + (d.msg || ('已送出「' + label + '」，同步中...'))));
+    } catch (e) {
+      // Google Apps Script 302 redirect can trigger browser CORS "Failed to fetch" even though the command executed
+      try {
+        await fetch(url, { method: 'GET', mode: 'no-cors' });
+        showToast(c === 'photo' ? '📸 已送出拍照指令，約 5～8 秒顯示...' : ('✅ 已送出「' + label + '」，同步中...'));
+      } catch (e2) {
+        showToast('❌ 網路連線失敗，請稍後再試');
         return;
       }
-      notify(c === 'photo'
-        ? '📸 伺服器已受理拍照，等待車機上傳'
-        : '✅ 伺服器已受理「' + label + '」，請確認實際車況');
-      scheduleStatusChecks(c, id, attempt);
-    } catch (e) {
-      uncertain = true;
-      if (!isCurrent(id)) return;
-      notify('⚠️「' + label + '」結果未確認，未自動重送；請先確認實際車況');
-      scheduleStatusChecks(c, id, attempt);
-    } finally {
-      commandPending = false;
-      blockedUntil = Math.max(blockedUntil, Date.now() + (uncertain ? 5000 : 2000));
-      syncButtons();
+    }
+    setTimeout(refreshStatus, 2500);
+    setTimeout(refreshStatus, 6000);
+    if (c === 'photo') {
+      setTimeout(loadLatestPhoto, 6000);
+      setTimeout(loadLatestPhoto, 10000);
+      setTimeout(loadLatestPhoto, 15000);
     }
   }
-  clearSensitiveDisplay();
-  updateLogoutBadge();
-  syncButtons();
 </script>
 </body>
 </html>
