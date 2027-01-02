@@ -212,9 +212,17 @@
     document.addEventListener(evt, resetAutoLogout, { passive: true });
   });
 
+  let photoPollTimer = null;
+  function stopPhotoPoll() {
+    if (photoPollTimer) {
+      clearInterval(photoPollTimer);
+      photoPollTimer = null;
+    }
+  }
+
   async function apiGet(params) {
-    const qs = new URLSearchParams(params).toString();
-    const res = await fetch(API_URL + '?' + qs, { method: 'GET', redirect: 'follow' });
+    const qs = new URLSearchParams(Object.assign({}, params, { _t: Date.now() })).toString();
+    const res = await fetch(API_URL + '?' + qs, { method: 'GET', redirect: 'follow', cache: 'no-store' });
     return await res.json();
   }
 
@@ -249,6 +257,7 @@
         document.getElementById('photoBox').style.display = 'block';
         if (waitingPhoto) {
           waitingPhoto = false;
+          stopPhotoPoll();
           showToast('✅ 已收到最新拍攝畫面！');
         }
       }
@@ -283,32 +292,61 @@
     }
   }
 
+  function startPhotoFastPoll() {
+    stopPhotoPoll();
+    const startAt = Date.now();
+    let busy = false;
+    photoPollTimer = setInterval(async function() {
+      if (!waitingPhoto) { stopPhotoPoll(); return; }
+      if (Date.now() - startAt > 25000) {
+        waitingPhoto = false;
+        stopPhotoPoll();
+        showToast('⏱️ 等待照片逾時，請確認車機連線後重試');
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      try {
+        await refreshStatus();
+      } finally {
+        busy = false;
+      }
+    }, 1500);
+  }
+
   async function sendCmd(c) {
     const label = { on: '啟動哨兵', off: '解除哨兵', lock: '車門上鎖', unlock: '車門解鎖', photo: '立即拍照', status: '更新狀態' }[c];
-    if (c === 'photo') waitingPhoto = true;
+    if (c === 'photo') {
+      waitingPhoto = true;
+      stopPhotoPoll();
+    }
     showToast('傳送「' + label + '」中...');
-    const qs = new URLSearchParams({ action: 'cmd', cmd: c, pwd: sessionPwd }).toString();
+    const qs = new URLSearchParams({ action: 'cmd', cmd: c, pwd: sessionPwd, _t: Date.now() }).toString();
     const url = API_URL + '?' + qs;
     try {
       const d = await apiGet({ action: 'cmd', cmd: c, pwd: sessionPwd });
-      if (!d || !d.ok) { showToast('❌ ' + ((d && d.err) || '失敗')); return; }
-      showToast(c === 'photo' ? '📸 已通知車機拍照，約 5～8 秒顯示...' : ('✅ ' + (d.msg || ('已送出「' + label + '」，同步中...'))));
+      if (!d || !d.ok) {
+        if (c === 'photo') waitingPhoto = false;
+        showToast('❌ ' + ((d && d.err) || '失敗'));
+        return;
+      }
+      showToast(c === 'photo' ? '📸 已通知車機拍照，快速偵測新照片中...' : ('✅ ' + (d.msg || ('已送出「' + label + '」，同步中...'))));
     } catch (e) {
       // Google Apps Script 302 redirect can trigger browser CORS "Failed to fetch" even though the command executed
       try {
-        await fetch(url, { method: 'GET', mode: 'no-cors' });
-        showToast(c === 'photo' ? '📸 已送出拍照指令，約 5～8 秒顯示...' : ('✅ 已送出「' + label + '」，同步中...'));
+        await fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store' });
+        showToast(c === 'photo' ? '📸 已送出拍照指令，快速偵測新照片中...' : ('✅ 已送出「' + label + '」，同步中...'));
       } catch (e2) {
+        if (c === 'photo') waitingPhoto = false;
         showToast('❌ 網路連線失敗，請稍後再試');
         return;
       }
     }
-    setTimeout(refreshStatus, 2500);
-    setTimeout(refreshStatus, 6000);
     if (c === 'photo') {
-      setTimeout(loadLatestPhoto, 6000);
-      setTimeout(loadLatestPhoto, 10000);
-      setTimeout(loadLatestPhoto, 15000);
+      startPhotoFastPoll();
+    } else {
+      setTimeout(refreshStatus, 2500);
+      setTimeout(refreshStatus, 6000);
     }
   }
 </script>
